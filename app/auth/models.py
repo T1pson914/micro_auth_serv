@@ -19,7 +19,7 @@ class User(Base):
 
     hashed_password: Mapped[str] = mapped_column(String(150),nullable=False)
 
-    refresh_token: Mapped[list['RefreshToken']] = relationship('RefreshToken',back_populates='user')
+    refresh_token: Mapped[list['RefreshToken']] = relationship('RefreshToken',back_populates='user',passive_deletes=True)
 
     __table_args__ = (
         PrimaryKeyConstraint('user_id',name='pk_users'),

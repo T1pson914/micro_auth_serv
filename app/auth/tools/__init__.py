@@ -3,3 +3,4 @@ __all__ = (
 )
 
 from .password import password_manager
+from .token import create_token_pair
