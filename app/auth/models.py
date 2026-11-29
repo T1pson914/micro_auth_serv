@@ -19,6 +19,8 @@ class User(Base):
 
     hashed_password: Mapped[str] = mapped_column(String(150),nullable=False)
 
+    refresh_token: Mapped[list['RefreshToken']] = relationship('RefreshToken',back_populates='user')
+
     __table_args__ = (
         PrimaryKeyConstraint('user_id',name='pk_users'),
         UniqueConstraint('username',name='uq_users_username'),
@@ -36,6 +38,8 @@ class RefreshToken(Base):
     jti: Mapped[UUID] = mapped_column(Uuid(as_uuid=True),nullable=False)
 
     user_id: Mapped[int] = mapped_column(ForeignKey('users.user_id',ondelete='CASCADE'),nullable=False)
+
+    user: Mapped['User'] = relationship('RefreshToken',back_populates='refresh_token')
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True),nullable=False,default=lambda :datetime.now(timezone.utc))
 
