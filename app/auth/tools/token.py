@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete
 import jwt
 from auth.models import RefreshToken
-from core import settings,get_session
+from core import settings
 
 
 
