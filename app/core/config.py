@@ -7,6 +7,11 @@ class Settings(BaseSettings):
     database_url: str
     alembic_url: str
 
+    access_token_expire_minutes: int
+    refresh_token_expire_days: int
+    jwt_secret_key: str
+    jwt_algorithm: str
+
     model_config = SettingsConfigDict(
         env_file='../../.env',
         env_file_encoding='utf-8'
