@@ -1,8 +1,9 @@
 from typing import Literal
-from uuid import uuid4,UUID
+from uuid import uuid4
 from datetime import datetime,timezone,timedelta
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete
 import jwt
 from auth.models import RefreshToken
 from core import settings,get_session
@@ -62,9 +63,35 @@ async def create_token_pair(user_id: int, session: AsyncSession) -> dict[str,str
 
 
 def decode_access_token(access_token: str) -> dict:
-    pass
+    credentials_error = HTTPException(status_code=403,detail='Could not validate access token.')
+    try:
+        payload = jwt.decode(access_token,settings.jwt_secret_key,[settings.jwt_algorithm])
+        jti = payload.get('jti')
+        exp = payload.get('exp')
+        token_type = payload.get('token_type')
+        if not jti or not exp or token_type!='access':
+            raise credentials_error
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=403,detail='Access token expired.')
+    except jwt.PyJWTError:
+        raise credentials_error
+    return payload
 
 
 
-async def decode_refresh_token(refresh_token: str) -> dict:
-    pass
+async def decode_refresh_token(refresh_token: str,session: AsyncSession) -> dict:
+    credentials_error = HTTPException(status_code=403,detail='Could not validate access token.')
+    try:
+        payload = jwt.decode(refresh_token,settings.jwt_secret_key,[settings.jwt_algorithm])
+        jti = payload.get('jti')
+        exp = payload.get('exp')
+        token_type = payload.get('token_type')
+        if not jti or not exp or token_type!='refresh':
+            raise credentials_error
+    except jwt.ExpiredSignatureError:
+        await session.execute(delete(RefreshToken).where(RefreshToken.jti==jti))
+        await session.commit()
+        raise HTTPException(status_code=403,detail='Refresh token expired.')
+    except jwt.PyJWTError:
+        raise credentials_error
+    return payload
