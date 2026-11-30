@@ -5,7 +5,7 @@ from sqlalchemy import select,update,delete
 from auth.models import User,RefreshToken
 from core import get_session
 from .schemas import LoginSchema,RegisterSchema
-from .tools import password_manager,create_token_pair,decode_refresh_token,create_access_token
+from .tools import password_manager,create_token_pair,decode_refresh_token,create_access_token,create_token
 
 
 
@@ -100,9 +100,15 @@ async def rotate_refresh(
     if not refresh_token:
         raise HTTPException(status_code=403,detail='You have not refresh token.')
 
+    payload = await decode_refresh_token(refresh_token)
+
+    jti = payload.get('jti')
+
     
 
+    await session.execute(update(RefreshToken).where())
 
+    
 
 @router.post('/logout')
 async def logout(

@@ -3,7 +3,7 @@ from uuid import uuid4
 from datetime import datetime,timezone,timedelta
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete
+from sqlalchemy import delete,select
 import jwt
 from auth.models import RefreshToken
 from core import settings
