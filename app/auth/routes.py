@@ -5,7 +5,7 @@ from sqlalchemy import select,update,delete
 from auth.models import User,RefreshToken
 from core import get_session
 from .schemas import LoginSchema,RegisterSchema
-from .tools import password_manager,create_token_pair,decode_refresh_token,create_access_token,create_token
+from .tools import password_manager,AccessTokenRepository,RefreshTokenRepository
 
 
 
@@ -53,9 +53,9 @@ async def login(
     if not potential_user or not password_manager.verify(payload.password,potential_user.hashed_password):
         raise HTTPException(status_code=403,detail='Invalid email or password')
 
-    tokens = await create_token_pair(potential_user.user_id,session)
+    access_token = AccessTokenRepository().create_token(potential_user.user_id)
 
-    refresh_token = tokens.pop('refresh_token')
+    refresh_token = await RefreshTokenRepository(session).create_token(potential_user.user_id)
 
     response.set_cookie(
         'refresh_token',
@@ -65,7 +65,7 @@ async def login(
         samesite='lax',
     )
 
-    return tokens
+    return {'access_token':access_token}
 
 
 
@@ -78,12 +78,16 @@ async def update_access(
     refresh_token = request.cookies.get('refresh_token')
     if not refresh_token:
         raise HTTPException(status_code=403,detail='You have not refresh token.')
+
+    refresh_token_rep = RefreshTokenRepository(session)
     
-    payload = await decode_refresh_token(refresh_token,session)
+    payload = await refresh_token_rep.decode_token(refresh_token,session)
 
     user_id = int(payload.get('sub'))
 
-    access_token = create_access_token(user_id)
+    access_token_rep = AccessTokenRepository()
+
+    access_token = access_token_rep.create_token(user_id)
 
     return {'access_token':access_token}
 
@@ -100,13 +104,19 @@ async def rotate_refresh(
     if not refresh_token:
         raise HTTPException(status_code=403,detail='You have not refresh token.')
 
-    payload = await decode_refresh_token(refresh_token)
+    refresh_token_rep = RefreshTokenRepository(session)
 
-    jti = payload.get('jti')
+    new_refresh_token = await refresh_token_rep.rotate(refresh_token)
 
-    
+    response.set_cookie(
+        'refresh_token',
+        new_refresh_token,
+        max_age=3600*24*30,
+        httponly=True,
+        samesite='lax',        
+    )
 
-    await session.execute(update(RefreshToken).where())
+    return {'message':'rotation successfuly done.'}
 
     
 
@@ -121,7 +131,9 @@ async def logout(
     if not refresh_token:
         raise HTTPException(status_code=403,detail='You have not refresh token.')
 
-    payload = await decode_refresh_token(refresh_token,session)
+    refresh_token_rep = RefreshTokenRepository(session)
+
+    payload = await refresh_token_rep.decode_token(refresh_token,session)
 
     jti = payload.get('jti')
 
@@ -150,7 +162,9 @@ async def logout_all(
     if not refresh_token:
         raise HTTPException(status_code=403,detail='You have not refresh token.')
 
-    payload = await decode_refresh_token(refresh_token,session)
+    refresh_token_rep = RefreshTokenRepository(session)
+
+    payload = await refresh_token_rep.decode_token(refresh_token,session)
 
     user_id = int(payload.get('user_id'))
 

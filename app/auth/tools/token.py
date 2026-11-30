@@ -1,5 +1,5 @@
-from typing import Literal
-from uuid import uuid4
+from typing import Literal,TypedDict
+from uuid import uuid4,UUID
 from datetime import datetime,timezone,timedelta
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +10,13 @@ from core import settings
 
 
 
+class Payload(TypedDict):
+    sub: str
+    jti: UUID
+    exp: datetime
+    token_type: str
+
+
 class TokenRepository:
 
 
@@ -17,7 +24,7 @@ class TokenRepository:
         pass
 
 
-    def create_token(self,user_id: int, token_type: Literal['access','refresh']) -> tuple[str,dict]:
+    def create_token(self,user_id: int, token_type: Literal['access','refresh']) -> tuple[str,Payload]:
         exp = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
         if token_type=="refresh":
             exp = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
@@ -30,7 +37,7 @@ class TokenRepository:
         return jwt.encode(payload,settings.jwt_secret_key,settings.jwt_algorithm),payload
 
 
-    def decode_token(self,token: str, valid_token_type: Literal['access','refresh']) -> dict:
+    def decode_token(self,token: str, valid_token_type: Literal['access','refresh']) -> Payload:
         credentials_error = HTTPException(status_code=403,detail=f'Could not validate {valid_token_type} token.')
         try:
             payload = jwt.decode(token,settings.jwt_secret_key,[settings.jwt_algorithm])
@@ -56,7 +63,7 @@ class AccessTokenRepository(TokenRepository):
         access_token,_ = super().create_token(user_id,'access')
         return access_token
 
-    def decode_token(self, access_token: str) -> dict:
+    def decode_token(self, access_token: str) -> Payload:
         return super().decode_token(access_token,'access')
 
 
@@ -69,7 +76,7 @@ class RefreshTokenRepository(TokenRepository):
         self.session = session
 
 
-    async def create_token(self,user_id: int) -> dict:
+    async def create_token(self,user_id: int) -> str:
         refresh_token,payload = super().create_token(user_id)
         saved = RefreshToken(
             jti=payload.get('jti'),
@@ -81,7 +88,7 @@ class RefreshTokenRepository(TokenRepository):
         return refresh_token
 
 
-    async def decode_token(self, refresh_token: str):
+    async def decode_token(self, refresh_token: str) -> Payload:
         try:
             payload = super().decode_token(refresh_token,'refresh')
             jti = payload.get('jti')
