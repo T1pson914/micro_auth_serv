@@ -3,95 +3,109 @@ from uuid import uuid4
 from datetime import datetime,timezone,timedelta
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete,select
+from sqlalchemy import delete,update
 import jwt
 from auth.models import RefreshToken
 from core import settings
 
 
 
-def create_token(user_id: int, token_type: Literal["access","refresh"]) -> tuple[str,dict]:
-
-    exp = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
-
-    if token_type=="refresh":
-        exp = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
-
-    payload = {
-        'sub':str(user_id),
-        'jti':uuid4(),
-        'exp':exp,
-        'token_type':token_type
-    }
-
-    return jwt.encode(payload,settings.jwt_secret_key,settings.jwt_algorithm),payload
+class TokenRepository:
 
 
-
-def create_access_token(user_id: int) -> str:
-    access_token,_ = create_token(user_id,'access')
-    return access_token
+    def __init__(self) -> None:
+        pass
 
 
-
-async def create_refresh_token(user_id: int, session: AsyncSession) -> str:
-
-    refresh_token,payload = create_token(user_id,'refresh')
-
-    saved = RefreshToken(
-        jti=payload.get('jti'),
-        expired_at=payload.get('exp'),
-        user_id=user_id
-    )
-
-    session.add(saved)
-
-    await session.commit()
-
-    return refresh_token
+    def create_token(self,user_id: int, token_type: Literal['access','refresh']) -> tuple[str,dict]:
+        exp = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_expire_minutes)
+        if token_type=="refresh":
+            exp = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
+        payload = {
+            'sub':str(user_id),
+            'jti':uuid4(),
+            'exp':exp,
+            'token_type':token_type
+        }
+        return jwt.encode(payload,settings.jwt_secret_key,settings.jwt_algorithm),payload
 
 
-
-async def create_token_pair(user_id: int, session: AsyncSession) -> dict[str,str]:
-
-    access_token = create_access_token(user_id)
-
-    refresh_token = await create_refresh_token(user_id,session)
-
-    return {'access_token':access_token,'refresh_token':refresh_token}
-
-
-
-def decode_access_token(access_token: str) -> dict:
-    credentials_error = HTTPException(status_code=403,detail='Could not validate access token.')
-    try:
-        payload = jwt.decode(access_token,settings.jwt_secret_key,[settings.jwt_algorithm])
-        jti = payload.get('jti')
-        exp = payload.get('exp')
-        token_type = payload.get('token_type')
-        if not jti or not exp or token_type!='access':
+    def decode_token(self,token: str, valid_token_type: Literal['access','refresh']) -> dict:
+        credentials_error = HTTPException(status_code=403,detail=f'Could not validate {valid_token_type} token.')
+        try:
+            payload = jwt.decode(token,settings.jwt_secret_key,[settings.jwt_algorithm])
+            jti = payload.get('jti')
+            exp = payload.get('exp')
+            token_type = payload.get('token_type')
+            if not jti or not exp or token_type!=valid_token_type:
+                raise credentials_error
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=403,detail=f'{valid_token_type} token expired.')
+        except jwt.PyJWTError:
             raise credentials_error
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=403,detail='Access token expired.')
-    except jwt.PyJWTError:
-        raise credentials_error
-    return payload
+        return payload
 
 
 
-async def decode_refresh_token(refresh_token: str,session: AsyncSession) -> dict:
-    credentials_error = HTTPException(status_code=403,detail='Could not validate access token.')
-    try:
-        payload = jwt.decode(refresh_token,settings.jwt_secret_key,[settings.jwt_algorithm])
+class AccessTokenRepository(TokenRepository):
+
+    def __init__(self) -> None:
+        super().__init__()
+
+    def create_token(self,user_id: int) -> str:
+        access_token,_ = super().create_token(user_id,'access')
+        return access_token
+
+    def decode_token(self, access_token: str) -> dict:
+        return super().decode_token(access_token,'access')
+
+
+
+class RefreshTokenRepository(TokenRepository):
+
+    
+    def __init__(self, session: AsyncSession) -> None:
+        super().__init__()
+        self.session = session
+
+
+    async def create_token(self,user_id: int) -> dict:
+        refresh_token,payload = super().create_token(user_id)
+        saved = RefreshToken(
+            jti=payload.get('jti'),
+            expired_at=payload.get('exp'),
+            user_id=user_id
+        )
+        self.session.add(saved)
+        await self.session.commit()
+        return refresh_token
+
+
+    async def decode_token(self, refresh_token: str):
+        try:
+            payload = super().decode_token(refresh_token,'refresh')
+            jti = payload.get('jti')
+        except jwt.ExpiredSignatureError:
+            await self.session.execute(delete(RefreshToken).where(RefreshToken.jti==jti))
+            await self.session.commit()
+            raise HTTPException(status_code=403,detail='Refresh token expired.')
+        except Exception as err:
+            raise err
+        return payload
+
+
+    async def rotate(self, refresh_token: str) -> str:
+        payload = await self.decode_token(refresh_token)
+        user_id = int(payload.get('sub'))
+        new_refresh_token,new_payload = super().create_token(user_id,'refresh')
         jti = payload.get('jti')
-        exp = payload.get('exp')
-        token_type = payload.get('token_type')
-        if not jti or not exp or token_type!='refresh':
-            raise credentials_error
-    except jwt.ExpiredSignatureError:
-        await session.execute(delete(RefreshToken).where(RefreshToken.jti==jti))
-        await session.commit()
-        raise HTTPException(status_code=403,detail='Refresh token expired.')
-    except jwt.PyJWTError:
-        raise credentials_error
-    return payload
+        result = await self.session.execute(
+            update(RefreshToken).where(RefreshToken.jti==jti).values(
+                jti=new_payload.get('jti'),
+                expired_at=new_payload.get('exp')
+            )
+        )
+        await self.session.commit()
+        if result.rowcount==0:
+            raise HTTPException(status_code=403,detail='Session is deleted.')
+        return new_refresh_token
