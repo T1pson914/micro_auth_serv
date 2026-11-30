@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from core import redis_connection,engine
-
+from core import engine
+from auth.routes import router as auth_router
 
 
 
@@ -10,8 +10,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        await redis_connection.aclose(close_connection_pool=True)
         await engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(auth_router)
